@@ -213,6 +213,20 @@ struct AudioConfig : Config {
 	int buffer = 0;
 };
 
+enum class VideoPropertyType {
+	CameraControl,
+	VideoProcAmp,
+};
+
+struct VideoProperty {
+	VideoPropertyType type;
+	long id;
+	long value;
+	long flags;
+};
+
+typedef std::function<bool(VideoProperty &property)> VideoPropertyProc;
+
 class DSHOWCAPTURE_EXPORT Device {
 	HDevice *context;
 
@@ -242,6 +256,8 @@ public:
 	bool GetAudioConfig(AudioConfig &config) const;
 	bool GetVideoDeviceId(DeviceId &id) const;
 	bool GetAudioDeviceId(DeviceId &id) const;
+
+	bool UpdateVideoProperties(const VideoPropertyProc &update);
 
 	/**
 		 * Opens a DirectShow dialog associated with this device

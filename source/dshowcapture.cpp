@@ -120,6 +120,87 @@ bool Device::GetAudioDeviceId(DeviceId &id) const
 	return true;
 }
 
+struct VideoPropertyRange {
+	long min;
+	long max;
+	long step;
+	long def;
+	long caps;
+
+	bool Contains(long value) const
+	{
+		return value >= min && value <= max &&
+		       (static_cast<long long>(value) - min) % step == 0;
+	}
+
+	bool Normalize(VideoProperty &property) const
+	{
+		if (!(caps & property.flags))
+			return false;
+
+		if (property.flags == CameraControl_Flags_Auto) {
+			property.value = Contains(def) ? def : min;
+			return true;
+		}
+
+		return property.flags == CameraControl_Flags_Manual &&
+		       Contains(property.value);
+	}
+};
+
+template<typename Control>
+static bool UpdateProperties(IBaseFilter *filter, VideoPropertyType type,
+			     long last, const VideoPropertyProc &update)
+{
+	ComQIPtr<Control> control(filter);
+	if (!control)
+		return true;
+
+	bool success = true;
+	for (long id = 0; id <= last; ++id) {
+		VideoPropertyRange range = {};
+		if (control->GetRange(id, &range.min, &range.max, &range.step,
+				      &range.def, &range.caps) != S_OK ||
+		    range.min > range.max || range.step <= 0)
+			continue;
+
+		VideoProperty current = {type, id, 0, 0};
+		if (control->Get(id, &current.value, &current.flags) != S_OK ||
+		    !range.Normalize(current))
+			continue;
+
+		VideoProperty desired = current;
+		if (!update(desired))
+			continue;
+
+		if (!range.Normalize(desired)) {
+			success = false;
+			continue;
+		}
+		if (desired.flags == current.flags &&
+		    desired.value == current.value)
+			continue;
+
+		if (control->Set(id, desired.value, desired.flags) != S_OK)
+			success = false;
+	}
+	return success;
+}
+
+bool Device::UpdateVideoProperties(const VideoPropertyProc &update)
+{
+	if (!context->active || !context->videoFilter || !update)
+		return false;
+
+	const bool camera = UpdateProperties<IAMCameraControl>(
+		context->videoFilter, VideoPropertyType::CameraControl,
+		CameraControl_Focus, update);
+	const bool procAmp = UpdateProperties<IAMVideoProcAmp>(
+		context->videoFilter, VideoPropertyType::VideoProcAmp,
+		VideoProcAmp_Gain, update);
+	return camera && procAmp;
+}
+
 static void OpenPropertyPages(HWND hwnd, IUnknown *propertyObject)
 {
 	if (!propertyObject)
